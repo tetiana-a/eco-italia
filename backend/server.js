@@ -4,7 +4,19 @@ const express = require('express');
 const cors = require('cors');
 const app = express();
 
-app.use(cors({ origin: '*', methods: ['GET','OPTIONS'] }));
+app.disable('x-powered-by');
+// Read-only public demo data without cookies, so "*" is harmless; set ALLOWED_ORIGINS (comma-separated) to restrict it.
+const origins = (process.env.ALLOWED_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean);
+app.use(cors({ origin: origins.length ? origins : '*', methods: ['GET','OPTIONS'] }));
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'public, max-age=300',
+  });
+  next();
+});
 
 // Fiktivní produkty a smyšlené značky; ceny jsou vymyšlené. Fotografie: Unsplash (ilustrační).
 let products = [
@@ -30,10 +42,12 @@ let products = [
 
 app.get('/api/products', (req, res) => {
   let r = [...products];
-  const { category, featured, search, sort } = req.query;
+  // Query values can be arrays (?search=a&search=b): take strings only, so a crafted URL cannot crash the handler.
+  const str = v => (typeof v === 'string' ? v.slice(0, 100) : '');
+  const category = str(req.query.category), featured = str(req.query.featured), search = str(req.query.search).toLowerCase(), sort = str(req.query.sort);
   if (category) r = r.filter(p => p.category === category);
   if (featured) r = r.filter(p => p.featured);
-  if (search) r = r.filter(p => p.nameCs.toLowerCase().includes(search.toLowerCase()) || p.name.toLowerCase().includes(search.toLowerCase()));
+  if (search) r = r.filter(p => p.nameCs.toLowerCase().includes(search) || p.name.toLowerCase().includes(search));
   if (sort === 'price_asc') r.sort((a,b) => a.price - b.price);
   if (sort === 'price_desc') r.sort((a,b) => b.price - a.price);
   res.json(r);
@@ -45,5 +59,10 @@ app.get('/api/products/:id', (req, res) => {
 
 app.get('/api/health', (req,res) => res.json({ ok:true, demo:true, products:products.length }));
 
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`✅ Eco Italia (demo) — http://localhost:${PORT} · ${products.length} produktů`));
+app.use((err, req, res, next) => { console.error(err); res.status(500).json({ error: 'Server error' }); });
+
+if (require.main === module) {
+  const PORT = process.env.PORT || 5000;
+  app.listen(PORT, () => console.log(`✅ Eco Italia (demo) — http://localhost:${PORT} · ${products.length} produktů`));
+}
+module.exports = app;
